@@ -1,5 +1,6 @@
 import { WorldTime, CalendarConfig, SceneTimePhase, SceneMode, TimeMode, ModelResponseSchema } from '../../types';
 import { TIME_CAPS, TIME_MODE_CAPS, MAX_REGISTRY_LINES, TIME_FLOOR_MINUTES, DEFAULT_CALENDAR } from '../../config/engineConfig';
+import { presentActions } from './activityEstimate';
 
 /**
  * v1.21: Legacy mapping from scene_mode → a default time_mode, used when the AI
@@ -391,7 +392,8 @@ export const ACTIVITY_RULES: ActivityRule[] = [
 export const ACTIVITY_FLOOR_CAP_MINUTES = 90;
 
 export const estimateActivityMinutes = (playerInput: string): { minutes: number; labels: string[] } => {
-    const text = (playerInput ?? '').replace(/["“][^"”]*["”]/g, ' ');   // what they DO, not what they say
+    // what they DO this turn — not what they say, plan, or did before (v1.62)
+    const text = presentActions(playerInput ?? '').join(' . ');
     const labels: string[] = [];
     let minutes = 0;
     for (const r of ACTIVITY_RULES) {
@@ -635,4 +637,57 @@ export const calculateTimeDelta = (
     }
 
     return { delta, ...(logs.length ? { log: logs.join(' | ') } : {}) };
+};
+
+
+// ────────────────────────────────────────────────────────────────────────────
+// v1.62: A CONTINUING ACTIVITY IS FLOORED ONCE.
+//
+// The same save floored one bath three times (+20m, then +25m two turns later
+// for "I sit and soak in the water for a moment") because the floor re-read
+// the activity on every turn the player mentioned it. The model's own beats
+// already time the continuation; the floor exists for the turn it starts.
+// ────────────────────────────────────────────────────────────────────────────
+
+/** Turns during which an activity already floored is not floored again. */
+export const ACTIVITY_CONTINUATION_TURNS = 3;
+
+export interface ActivityCredit { label: string; turn: number }
+
+const baseActivityLabel = (label: string): string => (label ?? '').replace(/\s+\d+m$/, '').trim().toLowerCase();
+const activityLabelMinutes = (label: string): number => {
+    const m = (label ?? '').match(/\s(\d+)m$/);
+    if (m) return parseInt(m[1], 10);
+    return ACTIVITY_RULES.find(r => r.label === baseActivityLabel(label))?.minutes ?? 0;
+};
+
+/**
+ * Remove activities credited within the last ACTIVITY_CONTINUATION_TURNS turns.
+ * Labels come either as "bath 25m" (similarity) or "bath" (regex table).
+ */
+export const dropContinuingActivities = (
+    act: { minutes: number; labels: string[] },
+    recent: readonly ActivityCredit[] | undefined,
+    currentTurn: number,
+): { minutes: number; labels: string[]; dropped: string[] } => {
+    const live = new Set((recent ?? [])
+        .filter(c => currentTurn - c.turn >= 1 && currentTurn - c.turn <= ACTIVITY_CONTINUATION_TURNS)
+        .map(c => c.label));
+    const kept: string[] = [];
+    const dropped: string[] = [];
+    for (const l of act.labels) (live.has(baseActivityLabel(l)) ? dropped : kept).push(l);
+    if (dropped.length === 0) return { ...act, dropped };
+    const minutes = Math.min(kept.reduce((s, l) => s + activityLabelMinutes(l), 0), ACTIVITY_FLOOR_CAP_MINUTES);
+    return { minutes, labels: kept, dropped };
+};
+
+/** The credit list after this turn: recent entries kept, this turn's added. */
+export const nextActivityCredits = (
+    recent: readonly ActivityCredit[] | undefined,
+    labels: string[],
+    currentTurn: number,
+): ActivityCredit[] => {
+    const keep = (recent ?? []).filter(c => currentTurn - c.turn < ACTIVITY_CONTINUATION_TURNS);
+    const fresh = labels.map(l => baseActivityLabel(l)).filter(l => l && !keep.some(c => c.label === l && c.turn === currentTurn));
+    return [...keep, ...fresh.map(label => ({ label, turn: currentTurn }))];
 };

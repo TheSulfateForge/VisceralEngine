@@ -97,6 +97,40 @@ export const splitActions = (input: string): string[] => {
         .slice(0, MAX_CLAUSES);
 };
 
+// ────────────────────────────────────────────────────────────────────────────
+// v1.62: ONLY WHAT HAPPENS THIS TURN TAKES THIS TURN'S TIME.
+//
+// The 2026-11-28 Styg/Denhallow save: the activity floor and the sleep check
+// read every clause in the player's input as something done right now.
+//   • "I was wanting to go to the Lorrimer academy… and spar its people" (a
+//     plan for the week) → practice ≥30m, five regenerations in a row.
+//   • "I will send someone… and I will meet him" → sparring ≥20m.
+//   • "After a moment I say…" → waiting ≥30m.
+//   • "…in that bed when we sleep I will hold you" (bedtime talk at 22:46) and
+//     "I have only slept in it a few days" (inside dialogue, on a trip to the
+//     shower) → two +540m sleeps before the real one, which added a third.
+// A clause about the future, a condition, or the past is not an action taken
+// this turn. "now" / "right away" keeps an otherwise-future clause.
+// ────────────────────────────────────────────────────────────────────────────
+
+const NOT_NOW_CLAUSE_RE = /\b(?:will|would|shall|gonna|going\s+to|wants?\s+to|wanted\s+to|wanting\s+to|plan(?:s|ned|ning)?\s+to|intend(?:s|ed)?\s+to|hope\s+to|should|could|might|must|if|unless|when|whenever|once|someday|tomorrow|later|soon|next\s+(?:week|time|day|month)|this\s+week|used\s+to|(?:have|has|had|'ve)\s+(?:only\s+|never\s+|just\s+|already\s+)?(?:been|had|slept|done|gone))\b/i;
+const RIGHT_NOW_RE = /\b(?:now|right\s+away|at\s+once|immediately)\b/i;
+
+/** True when a clause describes something other than an action happening this turn. */
+export const isNotHappeningNow = (clause: string): boolean => {
+    // "might as well do something" is a choice made now, not a maybe.
+    const c = (clause ?? '').replace(/\b(?:might|may)\s+as\s+well\b/gi, ' ');
+    return NOT_NOW_CLAUSE_RE.test(c) && !RIGHT_NOW_RE.test(c);
+};
+
+/** "after a moment", "for a second" — a pause inside the beat, not waiting. */
+export const stripMomentPhrases = (s: string): string =>
+    (s ?? '').replace(/\b(?:after|for|in)\s+(?:a|one)\s+(?:brief\s+)?(?:moment|second|beat|breath|heartbeat)\b/gi, ' ');
+
+/** The player's actions that happen THIS turn (v1.62). */
+export const presentActions = (input: string): string[] =>
+    splitActions(stripMomentPhrases(input)).filter(c => !isNotHappeningNow(c));
+
 export interface ActivityMatch { clause: string; label: string; minutes: number; score: number }
 export interface ActivityEstimate { minutes: number; matches: ActivityMatch[] }
 
@@ -129,7 +163,7 @@ export const estimateActivityBySimilarity = async (
     playerInput: string,
     encode: EncodeBatch,
 ): Promise<ActivityEstimate> => {
-    const clauses = splitActions(playerInput);
+    const clauses = presentActions(playerInput);   // v1.62: not plans, not the past
     if (clauses.length === 0) return { minutes: 0, matches: [] };
     const [anchors, vecs] = await Promise.all([anchorVectors(encode), encode(clauses)]);
     const matches: ActivityMatch[] = [];

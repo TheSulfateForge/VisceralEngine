@@ -19,6 +19,7 @@
 
 import type { ModelResponseSchema, SceneTimePhase } from '../../types';
 import { TIME_CAPS } from '../../config/engineConfig';
+import { isNotHappeningNow } from './activityEstimate';
 
 /** First-person sleep declaration. "Liora is asleep" does not count. */
 const SLEEP_INTENT_RE = /\b(?:i|we)\b([^.!?\n]{0,60}?)\b(?:go(?:es|ing)?\s+to\s+(?:sleep|bed)|went\s+to\s+(?:sleep|bed)|get\s+into\s+bed|fall(?:s|ing)?\s+asleep|fell\s+asleep|sleep|slept|turn\s+in|doze\s+off|drift\s+off|bed\s+down|lie\s+down\s+(?:to\s+sleep|for\s+the\s+night)|lay\s+down\s+(?:to\s+sleep|for\s+the\s+night)|rest\s+(?:through|for)\s+the\s+night|retire\s+for\s+the\s+night|nap|take\s+a\s+nap)\b/gi;
@@ -61,8 +62,11 @@ export interface SleepInference {
 }
 
 export const isSleepDeclaration = (playerInput: string): boolean => {
-    const t = playerInput ?? '';
-    if (!t.trim() || /^\s*\[?\s*ooc\b/i.test(t)) return false;
+    const raw = playerInput ?? '';
+    if (!raw.trim() || /^\s*\[?\s*ooc\b/i.test(raw)) return false;
+    // v1.62: what the player SAYS is not what they do ("I have only slept in
+    // it a few days", told to his wife on the way to the shower).
+    const t = raw.replace(/["“][^"”]*["”]/g, ' ');
     if (SLEEP_NEGATION_RE.test(t)) return false;
     SLEEP_INTENT_RE.lastIndex = 0;
     let m: RegExpExecArray | null;
@@ -70,6 +74,11 @@ export const isSleepDeclaration = (playerInput: string): boolean => {
         const gap = m[1] ?? '';
         // a capitalised word in the gap is another person ("I tell Liora to …")
         if (OTHER_SLEEPER_GAP_RE.test(gap) || /\b[A-Z][a-z]{2,}/.test(gap)) continue;
+        // v1.62: the clause the match sits in must be about now — not "when
+        // we sleep I will hold you", "I will sleep there tomorrow", "I have
+        // slept in it". Clause = from the last sentence break to the match.
+        const start = Math.max(t.lastIndexOf('.', m.index), t.lastIndexOf('!', m.index), t.lastIndexOf('?', m.index), t.lastIndexOf('\n', m.index), t.lastIndexOf(',', m.index)) + 1;
+        if (isNotHappeningNow(t.slice(start, m.index + m[0].length))) continue;
         return true;
     }
     return false;
@@ -143,4 +152,39 @@ export const applySleepInference = (
     response.time_passed_minutes = inf.minutes;
     response.time_mode = 'REST';
     return `[SLEEP — v1.54] Player declared sleep; model sent no sleep_hours (asked +${asked}m). Engine set +${inf.minutes}m (${inf.reason}), time_mode REST.`;
+};
+
+// ────────────────────────────────────────────────────────────────────────────
+// v1.62: YOU CANNOT SLEEP A SECOND NIGHT RIGHT AFTER WAKING.
+//
+// The 2026-11-28 Styg/Denhallow save: one turn slept the night and woke at
+// 07:46; the player's next line ("I sleep holding my wife…") described that
+// same night, and the model sent sleep_hours again — +540m, waking at 16:46.
+// When the clock is still within RECENT_WAKE_MINUTES of the last sleep's end,
+// a sleep on this turn is the same sleep retold: keep the beat, drop the night.
+// ────────────────────────────────────────────────────────────────────────────
+
+export const RECENT_WAKE_MINUTES = 180;
+/** A beat this long or longer is the night itself, not something done around it. */
+const NIGHT_BEAT_MINUTES = 60;
+
+export const applyRecentWakeGuard = (
+    response: ModelResponseSchema,
+    startTotalMinutes: number,
+    lastSleepEndTotalMinutes: number | undefined,
+): string | null => {
+    if (!((response.biological_inputs?.sleep_hours ?? 0) > 0)) return null;
+    if (lastSleepEndTotalMinutes === undefined) return null;
+    const sinceWake = startTotalMinutes - lastSleepEndTotalMinutes;
+    // Negative: the clock was set back (an OOC correction) — no claim either way.
+    if (sinceWake < 0 || sinceWake >= RECENT_WAKE_MINUTES) return null;
+    const asked = response.time_passed_minutes ?? 0;
+    const awakeBeats = (response.time_beats ?? []).filter(b => (b.minutes ?? 0) < NIGHT_BEAT_MINUTES);
+    const minutes = Math.max(1, awakeBeats.length > 0
+        ? awakeBeats.reduce((s, b) => s + (b.minutes ?? 0), 0)
+        : Math.min(asked, 10));
+    response.biological_inputs = { ...(response.biological_inputs ?? {}), sleep_hours: 0 };
+    response.time_passed_minutes = minutes;
+    if (response.time_mode === 'REST') response.time_mode = undefined;
+    return `[SLEEP GUARD — v1.62] Woke ${sinceWake}m ago; this turn's sleep (+${asked}m) is the same night retold. Sleep dropped; clock +${minutes}m.`;
 };

@@ -22,7 +22,7 @@ import { GeminiService } from '../geminiService';
 import { useGameStore } from '../store';
 import { SimulationEngine } from '../utils/simulationEngine';
 import { phaseAfterElapsed, parsePlayerTimeNote, resolvePlayerTimeNote, deriveWorldTime } from '../utils/engine/timeUtils';
-import { applySleepInference } from '../utils/engine/sleepInference';
+import { applySleepInference, applyRecentWakeGuard } from '../utils/engine/sleepInference';
 import { estimateActivityBySimilarity, type ActivityEstimate } from '../utils/engine/activityEstimate';
 import { applyRegisterDiff, matchRegisterNpc, syncRecordFacts } from '../utils/engine/npcRegister';
 import { fileWitnessedFacts } from '../utils/engine/npcMemory';
@@ -286,6 +286,15 @@ export const useGeminiClient = () => {
       // fiction, and an engine answer about narration style is not part of it.
       const window = history.filter(isNarrativeMessage).slice(-intervalSize);
       if (window.length === 0) return;
+
+      // v1.62: a window already summarised is not summarised again. Regenerate
+      // restores the pre-turn snapshot, which is taken AFTER this pass has
+      // landed — so every regeneration on a summarisation turn re-ran the
+      // salvage and stacked another set of near-duplicate memories under the
+      // previous turn (9 extra on turn 69 of the 2026-11-28 Styg save, from
+      // five regenerations of turn 70).
+      const segments = useGameStore.getState().gameHistory.summarySegments ?? [];
+      if (segments.length > 0 && segments[segments.length - 1].endTurn >= currentTurn) return;
 
       // v1.24: Salvage pass — the same summarization call also extracts
       // memory-worthy facts the model narrated but never recorded via
@@ -2413,10 +2422,18 @@ turn is anything their Actual Core describes, you are writing the mask.`;
             startTime?.totalMinutes ?? 0,
             preCallState.gameWorld.calendar?.minutesPerDay ?? 1440,
         );
-        if (sleepLog) {
+        // v1.62: a sleep right after waking is the same night retold — drop it
+        // before the phase is derived from the elapsed minutes.
+        const wakeLog = applyRecentWakeGuard(
+            response,
+            startTime?.totalMinutes ?? 0,
+            preCallState.gameWorld.lastSleepEndTotalMinutes,
+        );
+        const sleepLogs = [sleepLog, wakeLog].filter((l): l is string => !!l);
+        if (sleepLogs.length > 0) {
             setGameHistory(prev => ({
                 ...prev,
-                debugLog: [...prev.debugLog, { timestamp: new Date().toISOString(), message: sleepLog, type: 'warning' }],
+                debugLog: [...prev.debugLog, ...sleepLogs.map(message => ({ timestamp: new Date().toISOString(), message, type: 'warning' as const }))],
             }));
         }
         const authoritativePhase = phaseAfterElapsed(

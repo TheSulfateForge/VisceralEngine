@@ -1,5 +1,5 @@
 import type { PipelineStep, TurnContext } from '../types';
-import { calculateTimeDelta, updateTime, deriveTimePhase, estimateTimeFloor, estimateActivityMinutes, checkNarratedClock } from '../../engine';
+import { calculateTimeDelta, updateTime, deriveTimePhase, estimateTimeFloor, estimateActivityMinutes, checkNarratedClock, dropContinuingActivities, nextActivityCredits } from '../../engine';
 import { inferLocationMove } from '../../engine/locationGraph';
 
 /**
@@ -53,12 +53,33 @@ export const timeProgressionStep: PipelineStep = {
                 type: 'info'
             });
         }
-        if (r.activity_estimate && r.activity_estimate.minutes > 0) {
+        // v1.62: one activity estimate for both floors below (the similarity
+        // match when it landed, else the regex table), minus any activity
+        // already floored in the last few turns — a bath is floored once.
+        const rawActivity = r.activity_estimate ?? estimateActivityMinutes(ctx.playerInput ?? '');
+        const activity = hasSleep
+            ? { minutes: 0, labels: [] as string[], dropped: [] as string[] }
+            : dropContinuingActivities(rawActivity, ctx.previousWorld.recentActivityCredits, ctx.currentTurn);
+        if (activity.dropped.length > 0) {
             ctx.debugLogs.push({
                 timestamp: new Date().toISOString(),
-                message: `[ACTIVITY FLOOR — v1.57] Player's actions match: ${r.activity_estimate.labels.join(', ')} → ≥${r.activity_estimate.minutes}m.`,
+                message: `[ACTIVITY FLOOR — v1.62] Continuing activity already floored in the last few turns, not floored again: ${activity.dropped.join(', ')}.`,
                 type: 'info'
             });
+        }
+        if (activity.minutes > 0) {
+            ctx.debugLogs.push({
+                timestamp: new Date().toISOString(),
+                message: `[ACTIVITY FLOOR — v1.57] Player's actions match: ${activity.labels.join(', ')} → ≥${activity.minutes}m.`,
+                type: 'info'
+            });
+        }
+        if (!hasSleep) {
+            ctx.worldUpdate.recentActivityCredits = nextActivityCredits(
+                ctx.previousWorld.recentActivityCredits,
+                activity.minutes > 0 ? activity.labels : [],
+                ctx.currentTurn,
+            );
         }
         if (r.time_passed_raw !== undefined) {
             ctx.debugLogs.push({
@@ -101,7 +122,7 @@ export const timeProgressionStep: PipelineStep = {
                 ctx.playerInput ?? '',
                 r.location_update,
                 ctx.previousWorld.location ?? '',
-                r.activity_estimate
+                activity
             );
             if (floor > (requested ?? 0)) {
                 ctx.debugLogs.push({
@@ -137,7 +158,7 @@ export const timeProgressionStep: PipelineStep = {
         let finalDelta = delta;
         let clockConflict: string | undefined;
         if (!hasSleep) {
-            const act = r.activity_estimate ?? estimateActivityMinutes(ctx.playerInput ?? '');
+            const act = activity;
             if (act.minutes > finalDelta) {
                 ctx.debugLogs.push({
                     timestamp: new Date().toISOString(),
@@ -174,6 +195,9 @@ export const timeProgressionStep: PipelineStep = {
         ctx.worldUpdate.clockConflictNote = clockConflict;
 
         ctx.newTime = updateTime(ctx.previousWorld.time?.totalMinutes ?? 0, finalDelta, ctx.previousWorld.calendar);
+        // v1.62: when this sleep ended, so a second "sleep" right after waking
+        // is not another night (see applyRecentWakeGuard).
+        if (hasSleep) ctx.worldUpdate.lastSleepEndTotalMinutes = ctx.newTime.totalMinutes;
 
         if (finalDelta > 0) {
             ctx.debugLogs.push({

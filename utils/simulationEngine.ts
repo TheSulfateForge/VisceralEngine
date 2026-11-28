@@ -28,7 +28,7 @@ import type { ModelResponseSchema, GameWorld, Character, DebugLogEntry, LoreItem
 import { executePipeline } from './pipeline/runner';
 import { buildTurnContext, buildPipeline } from './pipeline/pipelineConfig';
 import type { SimulationResult } from './pipeline/types';
-import { applySleepInference } from './engine/sleepInference';
+import { applySleepInference, applyRecentWakeGuard } from './engine/sleepInference';
 
 /**
  * SimulationEngine — Public API
@@ -76,6 +76,12 @@ export const SimulationEngine = {
             currentWorld.time?.totalMinutes ?? 0,
             currentWorld.calendar?.minutesPerDay ?? 1440,
         );
+        // v1.62: a sleep right after waking is the same night retold.
+        const wakeLog = applyRecentWakeGuard(
+            response,
+            currentWorld.time?.totalMinutes ?? 0,
+            currentWorld.lastSleepEndTotalMinutes,
+        );
 
         // Build the initial context from inputs
         const ctx = buildTurnContext(
@@ -91,6 +97,7 @@ export const SimulationEngine = {
         // has already resolved ctx.effectiveTimeMode (AI-declared or derived from
         // scene_mode); MONTAGE/REST/etc. gate out the steps they disable.
         if (sleepLog) ctx.debugLogs.push({ timestamp: new Date().toISOString(), message: sleepLog, type: 'warning' });
+        if (wakeLog) ctx.debugLogs.push({ timestamp: new Date().toISOString(), message: wakeLog, type: 'warning' });
         const pipeline = buildPipeline(ctx.effectiveTimeMode);
         return executePipeline(pipeline, ctx);
     }

@@ -1657,6 +1657,10 @@ export interface GameWorld {
     voiceLockFlaggedTurn?: number;
     /** v1.52: set when last turn's prose stated a time the clock contradicts; shown once in the next prompt's clock line. */
     clockConflictNote?: string;
+    /** v1.62: activities the time floor credited recently (label + turn), so a continuing activity is floored once. */
+    recentActivityCredits?: { label: string; turn: number }[];
+    /** v1.62: world clock (totalMinutes) at which the last sleep ended. */
+    lastSleepEndTotalMinutes?: number;
     voiceLockFlaggedNames?: string[];
     /** 'inactive' pinned the character into the mask; 'active' into revelation. */
     voiceLockFlaggedDirection?: string;
