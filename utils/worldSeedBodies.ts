@@ -15,6 +15,7 @@
 
 import type { BodyProfile, WorldSeedNPC } from '../types';
 import { parseLabeledBody } from './engine/bodyModel';
+import { parseSheetSections, CORE_LABEL, KINKS_LABEL, VOICE_SECTION_LABEL } from './engine/sheetSections';
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -68,4 +69,91 @@ export const attachNpcBodies = (
         return { ...npc, body: merged, ...(appearance ? { appearance } : {}) };
     });
     return { npcs: out, attached };
+};
+
+
+// ============================================================================
+// v1.63: NPC Voice sections straight from the source
+// ============================================================================
+//
+// A `Voice:` line sits inside Personality, after Actual Core and before The
+// Kinks (Format Spec Rule 7F). Personality reaches the engine through the
+// extraction model, whose prompt says "copy verbatim" — but a model that
+// paraphrases one sub-section or drops it is exactly the failure Body blocks
+// had. So the Voice text is read from the SOURCE by code and written into the
+// extracted personality: replaced if the model reworded it, inserted (after
+// Actual Core) if it dropped it.
+// ============================================================================
+
+/** The NPC's own "=== Name ===" section, matched the same way as Body blocks. */
+const findNpcSection = (sections: Map<string, string>, name: string): string | undefined => {
+    const key = norm(name);
+    const exact = sections.get(key);
+    if (exact !== undefined) return exact;
+    for (const [k, v] of sections) {
+        if (k && (k.includes(key) || key.includes(k))) return v;
+    }
+    return undefined;
+};
+
+/** The Personality field of one NPC section: from "Personality:" to "Goals:" (or the end). */
+export const personalityFieldFromSection = (section: string): string => {
+    const m = section.match(/^\s*Personality\s*:\s*([\s\S]*?)(?=^\s*Goals?\s*:|(?![\s\S]))/im);
+    return (m?.[1] ?? '').trim();
+};
+
+/** The Voice body inside one Personality text, or ''. */
+const voiceOf = (personality: string | undefined): string =>
+    parseSheetSections(personality ?? '').sections.find(s => s.label === VOICE_SECTION_LABEL)?.body ?? '';
+
+/**
+ * Put `voice` into `personality` as its Voice section: replacing an existing
+ * one in place, or inserting it after Actual Core (else before The Kinks, else
+ * at the end). Returns the record unchanged when it already carries this text.
+ */
+export const withVoiceSection = (personality: string, voice: string): string => {
+    const text = personality.trim();
+    const v = voice.trim();
+    if (!v) return text;
+    const parsed = parseSheetSections(text);
+    const existing = parsed.sections.find(s => s.label === VOICE_SECTION_LABEL);
+    if (existing && existing.body.replace(/\s+/g, ' ') === v.replace(/\s+/g, ' ')) return text;
+
+    const others = parsed.sections.filter(s => s.label !== VOICE_SECTION_LABEL);
+    const lines = others.map(s => `${s.rawLabel}: ${s.body}`);
+    let at = others.findIndex(s => s.label === CORE_LABEL);
+    if (at >= 0) at += 1;
+    else {
+        at = others.findIndex(s => s.label === KINKS_LABEL);
+        if (at < 0) at = others.length;
+    }
+    lines.splice(at, 0, `${VOICE_SECTION_LABEL}: ${v}`);
+    return [parsed.preamble, ...lines].filter(Boolean).join('\n');
+};
+
+/**
+ * Write each NPC's source Voice section into its extracted personality.
+ *
+ * `previous` covers the expand pass: an existing NPC whose fresh record came
+ * back without a Voice keeps the one it already had.
+ */
+export const attachNpcVoices = (
+    npcs: WorldSeedNPC[],
+    source: string,
+    previous: WorldSeedNPC[] = [],
+): { npcs: WorldSeedNPC[]; restored: string[] } => {
+    const sections = splitSeedSections(source ?? '');
+    const prevByName = new Map(previous.map(n => [norm(n.name), n]));
+    const restored: string[] = [];
+    const out = npcs.map(npc => {
+        const section = findNpcSection(sections, npc.name);
+        const fromSource = section ? voiceOf(personalityFieldFromSection(section)) : '';
+        const voice = fromSource || voiceOf(prevByName.get(norm(npc.name))?.personality);
+        if (!voice) return npc;
+        const personality = withVoiceSection(npc.personality ?? '', voice);
+        if (personality === (npc.personality ?? '').trim()) return npc;
+        restored.push(npc.name);
+        return { ...npc, personality };
+    });
+    return { npcs: out, restored };
 };

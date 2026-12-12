@@ -8,7 +8,7 @@ import type {
 import { GeminiService } from '../geminiService';
 import { WORLD_DECOMPOSITION_SCHEMA } from '../schemas/worldSchema';
 import { GEMINI_SAFETY_SETTINGS } from '../constants';
-import { attachNpcBodies } from '../utils/worldSeedBodies';
+import { attachNpcBodies, attachNpcVoices } from '../utils/worldSeedBodies';
 
 /* ────────────────────────────────────────────────────────────────────────────
  * Constants
@@ -75,6 +75,7 @@ HEADER CONVENTION:
 - Classify each "=== Name ===" section by the metadata fields in its body:
     • "Role:" / "Personality:" / "Goals:" → NPC
     • Inside an NPC: a "Body:" block (Height / Weight / Build / Breasts / Penis / Vaginal Depth / Tightness / Virgin lines) and a "Race: ... | Gender: ..." line are physical data — keep them OUT of "personality"; append them verbatim to the END of that NPC's "description". Never turn them into lore or rules.
+    • Inside an NPC's Personality, "Voice:" is a sub-section like "Actual Core:" and "The Kinks:" — keep it INSIDE "personality", verbatim, in the position the source gives it.
     • "Territory:" / "Influence:" / "Dispositions:" / "Leader:" → Faction
     • "Connections:" / "Population" / "Controlling Faction:" → Location
     • Explicit "Rule:" or mechanical "must / cannot / always" wording with no other typed fields → Rule
@@ -122,6 +123,7 @@ HEADER CONVENTION:
 - Classify each "=== Name ===" section by its body fields:
     • "Role:" / "Personality:" / "Goals:" → NPC
     • Inside an NPC: a "Body:" block (Height / Weight / Build / Breasts / Penis / Vaginal Depth / Tightness / Virgin lines) and a "Race: ... | Gender: ..." line are physical data — keep them OUT of "personality"; append them verbatim to the END of that NPC's "description". Never turn them into lore or rules.
+    • Inside an NPC's Personality, "Voice:" is a sub-section like "Actual Core:" and "The Kinks:" — keep it INSIDE "personality", verbatim, in the position the source gives it.
     • "Territory:" / "Influence:" / "Dispositions:" / "Leader:" → Faction
     • "Connections:" / "Population" / "Controlling Faction:" → Location
     • Other headers → ignore in this pass (they are lore/rules, handled in Pass 2)
@@ -638,7 +640,11 @@ export class WorldService {
       // trusted to the extractor — see utils/worldSeedBodies.
       const { npcs: npcsWithBodies, attached } = attachNpcBodies(supplemented.npcs, description);
       if (attached.length > 0) console.log(`[WorldService] Body blocks attached: ${attached.join(', ')}`);
-      const finalResult = { ...supplemented, npcs: npcsWithBodies };
+      // Step 4 (v1.63): Voice sections likewise come from the SOURCE, so an
+      // extractor that reworded or dropped one cannot change how an NPC talks.
+      const { npcs: npcsWithVoices, restored } = attachNpcVoices(npcsWithBodies, description);
+      if (restored.length > 0) console.log(`[WorldService] Voice sections restored from source: ${restored.join(', ')}`);
+      const finalResult = { ...supplemented, npcs: npcsWithVoices };
 
       console.log('[WorldService] Final result:', {
         locations: finalResult.locations.length,
@@ -677,7 +683,9 @@ export class WorldService {
       // v1.48: new NPCs get their Body blocks from the added text; existing
       // NPCs keep the bodies (and appearance) they already had — the expand
       // pass returns fresh records that would otherwise drop them.
-      const { npcs } = attachNpcBodies(expanded.npcs, additionalDescription, existingData.npcs ?? []);
+      const { npcs: withBodies } = attachNpcBodies(expanded.npcs, additionalDescription, existingData.npcs ?? []);
+      // v1.63: and their Voice sections, from the added text or what they had.
+      const { npcs } = attachNpcVoices(withBodies, additionalDescription, existingData.npcs ?? []);
       return { ...expanded, npcs };
     } catch (e) {
       console.error('[WorldService] expandWorld failed:', e);

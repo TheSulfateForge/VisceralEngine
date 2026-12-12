@@ -54,6 +54,12 @@ const LABEL_ALIASES: Record<string, string> = {
     'selective predation': 'Selective Predation',
     'predation': 'Selective Predation',
     'voice': 'Voice',
+    // v1.63: spellings a seed author may use for the same section.
+    'speech': 'Voice',
+    'speaks': 'Voice',
+    'how they talk': 'Voice',
+    'how she talks': 'Voice',
+    'how he talks': 'Voice',
     'history': 'History',
     'goals': 'Goals',
     'limits': 'Limits',
@@ -64,6 +70,8 @@ const LABEL_ALIASES: Record<string, string> = {
 export const CORE_LABEL = 'Actual Core';
 export const SURFACE_LABEL = 'Performed Surface';
 export const KINKS_LABEL = 'The Kinks';
+/** v1.63: how the character talks. Mirrors npcVoice.VOICE_LABEL (no import, to avoid a cycle). */
+export const VOICE_SECTION_LABEL = 'Voice';
 /** v1.48: labels that continue The Kinks rather than starting a new section. */
 const KINKS_SUBLABEL_RE = /^(?:extreme|extremes|extreme kinks)$/i;
 
@@ -205,10 +213,17 @@ export const capSheetBySections = (
         return `${cut.trim()} […truncated]`;
     }
 
+    // v1.63: Voice ranks with the core. Authored right after Actual Core in
+    // the Ossara seed, it was otherwise behind Performed Surface and lost to
+    // the 460-char mentioned-tier cap. (The prompt tiers now render Voice on
+    // its own line and pass the record WITHOUT it — this ordering covers every
+    // other caller that caps a whole record.)
     const order = [
         ...parsed.sections.filter(s => s.label === CORE_LABEL),
+        ...parsed.sections.filter(s => s.label === VOICE_SECTION_LABEL),
         ...parsed.sections.filter(s => s.label === SURFACE_LABEL),
-        ...parsed.sections.filter(s => s.label !== CORE_LABEL && s.label !== SURFACE_LABEL),
+        ...parsed.sections.filter(s =>
+            s.label !== CORE_LABEL && s.label !== SURFACE_LABEL && s.label !== VOICE_SECTION_LABEL),
     ];
 
     const NOTE_HEAD = ' [NOT SHOWN THIS TURN (present in the record, omitted for space): ';

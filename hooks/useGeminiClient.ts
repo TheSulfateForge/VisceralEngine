@@ -13,7 +13,7 @@ import {
 } from '../utils/engine/sceneContinuity';
 import { mapSystemErrorToNarrative } from '../utils';
 import { useToast } from '../components/providers/ToastProvider';
-import { constructGeminiPrompt, buildOocEntityRecords, buildRecordCheckReminder } from '../utils/promptUtils';
+import { constructGeminiPrompt, buildOocEntityRecordsDetailed, buildRecordCheckReminder } from '../utils/promptUtils';
 import { findUngroundedIntroductions } from '../utils/mentionSentinel';
 import { findAliasMatchedEntities } from '../utils/ragEngine';
 import { getResponseSchema, SchemaMode } from '../schemas/responseSchema';
@@ -438,7 +438,10 @@ export const useGeminiClient = () => {
           // v1.61: children born in play ride every OOC call so a correction
           // ("her hair should be black") can name them.
           const childBlock = buildChildRecordsBlock(state.gameWorld.knownEntities ?? [], state.gameWorld.time?.totalMinutes ?? 0);
-          const oocRecords = [buildOocEntityRecords(oocEntities), childBlock].filter(Boolean).join('\n\n');
+          // v1.63: the detailed form reports what was actually rendered, so
+          // the log below can no longer claim a record the model never saw.
+          const oocRecordResult = buildOocEntityRecordsDetailed(oocEntities, body);
+          const oocRecords = [oocRecordResult.block, childBlock].filter(Boolean).join('\n\n');
 
           // v1.41: DETERMINISTIC LOOKUP.
           //
@@ -601,8 +604,10 @@ export const useGeminiClient = () => {
                   {
                       timestamp: new Date().toISOString(),
                       message: oocEntities.length > 0
-                          ? `[OOC LOOKUP] Attached complete records for: ${oocEntities.map(e => e.name).join(', ')}. `
-                            + `Not answered deterministically (${recordQuery.reason}).`
+                          ? `[OOC LOOKUP] Records rendered — full: ${oocRecordResult.full.join(', ') || 'none'}`
+                            + (oocRecordResult.shortened.length ? `; history shortened: ${oocRecordResult.shortened.join(', ')}` : '')
+                            + (oocRecordResult.omitted.length ? `; NOT SHOWN (space): ${oocRecordResult.omitted.join(', ')}` : '')
+                            + `. Not answered deterministically (${recordQuery.reason}).`
                           : `[OOC LOOKUP] No NPC named in the question — no records attached; the reply is not a record lookup.`,
                       type: 'info' as const,
                   },

@@ -15,6 +15,7 @@ import { checkNameCollision, registerEntityName } from '../../nameResolver';
 import { detectPlayerFraming } from '../../engine/playerFraming';
 import { mergeLedger } from '../../engine/npcMemory';
 import { voiceSampleRejection, isFigurativeVoiceSample } from '../../engine/npcRhetoric';
+import { hasAuthoredVoice, stripDeliveryFromImpression } from '../../engine/npcVoice'; // v1.63
 import { RELATIONSHIP_LEVELS, type RelationshipLevel } from '../../../types';
 import { RELATIONSHIP_MAX_STEPS_PER_TURN } from '../../../config/engineConfig';
 
@@ -314,6 +315,39 @@ export const entityLifecycleStep: PipelineStep = {
                     // Engine-owned fields: an absent/blank update never clears them.
                     if (!merged.personality?.trim()) merged.personality = existingEntity.personality;
                     if (!merged.voice_sample?.trim()) merged.voice_sample = existingEntity.voice_sample;
+                    // v1.63: an NPC whose author wrote a Voice section is never
+                    // given a harvested sample. Samples are the model's own
+                    // dialogue; capturing them is how every NPC in the
+                    // 2026-12-12 Soren save converged on one clipped register.
+                    if (
+                        hasAuthoredVoice(existingEntity) &&
+                        update.voice_sample?.trim() &&
+                        update.voice_sample.trim() !== (existingEntity.voice_sample ?? '').trim()
+                    ) {
+                        ctx.debugLogs.push({
+                            timestamp: new Date().toISOString(),
+                            message: `[VOICE SAMPLE — v1.63] NOT CAPTURED for ${existingEntity.name}: the record has an authored Voice section, ` +
+                                `which outranks a line of the model's own dialogue — "${update.voice_sample.trim().slice(0, 120)}".`,
+                            type: 'info',
+                        });
+                        merged.voice_sample = existingEntity.voice_sample;
+                    }
+                    // v1.63: the impression is a situational read, not a manner
+                    // description. "Not softened, not grateful; practical, and
+                    // watching." was re-injected every turn and written to.
+                    if (update.impression !== undefined) {
+                        const { text, removed } = stripDeliveryFromImpression(merged.impression);
+                        if (removed.length > 0) {
+                            ctx.debugLogs.push({
+                                timestamp: new Date().toISOString(),
+                                message: `[IMPRESSION — v1.63] ${existingEntity.name}: removed manner/delivery description ` +
+                                    `(${removed.map(r => `"${r}"`).join(', ')}) — how a character talks comes from their record, ` +
+                                    `not from the model's last read of them.`,
+                                type: 'info',
+                            });
+                            merged.impression = text;
+                        }
+                    }
                     // v1.58: the ledger is history — extend it, never replace it.
                     // The model sends only the latest beats; spreading them over
                     // the record erased everything older (Prosper Calder forgot

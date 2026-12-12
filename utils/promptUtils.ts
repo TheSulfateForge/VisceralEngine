@@ -37,6 +37,7 @@ import { buildSocialWebBlock } from './engine/socialGraph';
 import { isNarrativeMessage } from './engine/oocDetection';
 import { capSheetBySections, describeSheetSections } from './engine/sheetSections';
 import { isFigurativeVoiceSample } from './engine/npcRhetoric'; // v1.46
+import { splitVoice, renderVoiceLine, voiceSampleForPrompt, stripDeliveryFromImpression } from './engine/npcVoice'; // v1.63
 import {
     splitPrivateBackstory,
     buildPrivateKnowledgeBlock,
@@ -460,8 +461,11 @@ export const buildEntityContext = (
         const activeStrings = active.map(e => {
             // Personality gets its own line — canonical traits, model must
             // honor these over its default characterization impulses.
-            const personalityLine = e.personality?.trim()
-                ? ` Personality (CANONICAL — honor these traits): ${e.personality.trim()}\n`
+            // v1.63: an authored `Voice:` section is lifted out of the record
+            // and rendered as its own line, directly under the personality.
+            const { voice, rest: personalityRest } = splitVoice(e.personality);
+            const personalityLine = personalityRest
+                ? ` Personality (CANONICAL — honor these traits): ${personalityRest}\n`
                 : '';
             // v1.24: Voice sample — an exemplar of how this NPC actually
             // talks. Imitating a sample beats obeying adjectives; this is
@@ -469,9 +473,13 @@ export const buildEntityContext = (
             // v1.46: a stored sample containing a figurative comparison is
             // left out of the prompt (not deleted) — re-injected every turn,
             // it teaches the NPC to talk in images.
-            const voiceLine = e.voice_sample?.trim() && !isFigurativeVoiceSample(e.voice_sample)
-                ? ` Voice sample (write their dialogue in THIS register): "${e.voice_sample.trim()}"\n`
-                : '';
+            // v1.63: and a harvested sample is not shown at all when the author
+            // wrote a Voice section — samples are the model's own dialogue, and
+            // that loop is how every NPC converged on one register.
+            const sample = voiceSampleForPrompt(e);
+            const voiceLine = renderVoiceLine(voice) + (sample
+                ? ` Voice sample (write their dialogue in THIS register): "${sample}"\n`
+                : '');
             const looks = appearanceForPrompt(e.appearance, ACTIVE_APPEARANCE_CAP);
             return (
                 `ID: ${e.id}\n Name: ${e.name} (${e.role})\n Location: ${e.location}\n` +
@@ -483,7 +491,7 @@ export const buildEntityContext = (
                 // v1.24: labeled "situational" so the model reads impression as
                 // this-scene state, not as characterization that can override
                 // the canonical personality line above.
-                ` Situational read (this scene only — personality above is who they ARE): [${e.relationship_level}] - ${trimToSentence(String(e.impression ?? ''), ACTIVE_IMPRESSION_CAP)}\n` +
+                ` Situational read (this scene only — personality above is who they ARE): [${e.relationship_level}] - ${trimToSentence(stripDeliveryFromImpression(String(e.impression ?? '')).text, ACTIVE_IMPRESSION_CAP)}\n` +
                 ` Leverage: ${e.leverage}\n Ledger: [${selectLedgerForPrompt(e.ledger, query).join(', ')}]` +
                 // v1.58: what this NPC has been part of, filed from the story's
                 // facts — so a character entering a scene carries their history.
@@ -508,7 +516,10 @@ export const buildEntityContext = (
     // is not in it.
     if (mentioned.length > 0) {
         const mentionedStrings = mentioned.map(e => {
-            const personalityLine = e.personality?.trim()
+            // v1.63: Voice renders on its own line with its own budget, so the
+            // 460-char personality cap can no longer squeeze it out.
+            const { voice, rest: personalityRest } = splitVoice(e.personality);
+            const personalityLine = personalityRest
                 // v1.40: section-aware. `capPersonality` cut by character
                 // count with a special case for "Actual Core", which still
                 // emitted half a section and silently dropped every section
@@ -516,15 +527,17 @@ export const buildEntityContext = (
                 // list. Sections now go in whole, core first, and anything that
                 // does not fit is NAMED as omitted so a partial record can
                 // never be mistaken for a complete one.
-                ? ` Personality (CANONICAL — honor these traits): ${capSheetBySections(e.personality, MENTIONED_PERSONALITY_CAP)}\n`
+                ? ` Personality (CANONICAL — honor these traits): ${capSheetBySections(personalityRest, MENTIONED_PERSONALITY_CAP)}\n`
                 : '';
             // v1.46: a stored sample containing a figurative comparison is
             // left out of the prompt (not deleted) — re-injected every turn,
             // it teaches the NPC to talk in images.
-            const voiceLine = e.voice_sample?.trim() && !isFigurativeVoiceSample(e.voice_sample)
-                ? ` Voice sample (write their dialogue in THIS register): "${e.voice_sample.trim()}"\n`
-                : '';
-            const impression = String(e.impression ?? '').trim();
+            // v1.63: suppressed entirely when the author wrote a Voice section.
+            const sample = voiceSampleForPrompt(e);
+            const voiceLine = renderVoiceLine(voice) + (sample
+                ? ` Voice sample (write their dialogue in THIS register): "${sample}"\n`
+                : '');
+            const impression = stripDeliveryFromImpression(String(e.impression ?? '')).text.trim();
             const impressionLine = impression
                 ? ` Last known: [${e.relationship_level}] - ${trimToSentence(impression, MENTIONED_IMPRESSION_CAP)}\n`
                 : '';
@@ -570,8 +583,10 @@ export const buildRecordCheckReminder = (entities: KnownEntity[]): string => {
         return [
             `--- ${e.name}${e.role ? ` (${e.role})` : ''}`,
             looks ? `Appearance: ${looks}` : 'Appearance: (none recorded — do not invent a species, age or build; keep description minimal)',
-            e.personality?.trim() ? `Personality: ${capSheetBySections(e.personality, MENTIONED_PERSONALITY_CAP)}` : '',
-            e.voice_sample?.trim() && !isFigurativeVoiceSample(e.voice_sample) ? `Voice sample: "${e.voice_sample.trim()}"` : '',
+            // v1.63: Voice on its own line, never cut by the personality cap.
+            splitVoice(e.personality).rest ? `Personality: ${capSheetBySections(splitVoice(e.personality).rest, MENTIONED_PERSONALITY_CAP)}` : '',
+            renderVoiceLine(splitVoice(e.personality).voice, '').trimEnd(),
+            voiceSampleForPrompt(e) ? `Voice sample: "${voiceSampleForPrompt(e)}"` : '',
         ].filter(Boolean).join('\n');
     });
     return `[SYSTEM REFRESH — RECORD CHECK — REWRITE THIS TURN — v1.52]
@@ -761,13 +776,63 @@ const OOC_RECORD_MAX_CHARS = 12000;
  *    case explicitly, because Liora Calder genuinely has no kink list and the
  *    correct answer to that question is to say so.
  */
-export const buildOocEntityRecords = (entities: KnownEntity[]): string => {
-    if (entities.length === 0) return '';
+export interface OocRecordsResult {
+    block: string;
+    /** Rendered with every field. */
+    full: string[];
+    /** Rendered with the history (register/ledger) shortened to fit. */
+    shortened: string[];
+    /** Matched but not rendered at all — the block says so. */
+    omitted: string[];
+}
 
-    const blocks: string[] = [];
-    let total = 0;
-    for (const e of entities.slice(0, OOC_RECORD_MAX_ENTITIES)) {
-        const parts = [
+/** True when the OOC text names this entity by a word of its name. */
+const namedInText = (e: KnownEntity, text: string): boolean => {
+    const lower = text.toLowerCase();
+    // The name proper only — "Saldorne door clerk (Clerk at the …)" must not
+    // count as named because the player wrote "clerk" or "Saldorne" elsewhere.
+    return e.name.split('(')[0].split(/[\s,]+/)
+        .filter(w => w.length >= 3 && /^[A-Z]/.test(w) && !/^(?:The|And|For)$/.test(w))
+        .some(w => new RegExp(`\\b${w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(lower));
+};
+
+/**
+ * v1.63: the same block, with what was actually rendered reported back.
+ *
+ * Two changes from v1.38, both from the 2026-12-12 Soren save:
+ *
+ *  - ORDER. The NPC the player NAMED goes first. "Follow the profile of Tova"
+ *    matched three clerks as well, Tova was listed last, and the budget ran
+ *    out before her.
+ *  - NO SILENT DROP. A record that does not fit is rendered SHORTER — its
+ *    history trimmed, never its personality — before it is left out; anything
+ *    still left out is NAMED in the block. Tova's register alone was 12,350
+ *    chars; the loop `break`, the log still said "Attached … Tova", and the
+ *    model, told the block was the ONLY source, reported her record empty —
+ *    which then became a standing directive.
+ */
+export const buildOocEntityRecordsDetailed = (
+    entities: KnownEntity[],
+    oocText = '',
+): OocRecordsResult => {
+    const result: OocRecordsResult = { block: '', full: [], shortened: [], omitted: [] };
+    if (entities.length === 0) return result;
+
+    // Named NPCs first, otherwise the matcher's order (stable sort).
+    const ordered = oocText
+        ? [...entities].sort((a, b) => Number(namedInText(b, oocText)) - Number(namedInText(a, oocText)))
+        : entities;
+
+    const render = (e: KnownEntity, historyBudget: number | null): string => {
+        const ledger = e.ledger?.length ? `Ledger: ${e.ledger.join(' | ')}` : '';
+        const register = e.register ? `Register (what has happened in this game):\n${registerBrief(e.register)}` : '';
+        let history = [ledger, register].filter(Boolean).join('\n');
+        if (historyBudget !== null && history.length > historyBudget) {
+            history = historyBudget < 200
+                ? '(History omitted for space — the personality record above is complete.)'
+                : `${history.slice(0, historyBudget - 90).replace(/\s+\S*$/, '')} […history shortened for space; the personality record above is complete]`;
+        }
+        return [
             `--- ${e.name}${e.role ? ` (${e.role})` : ''} — status: ${e.status ?? 'present'}`,
             e.personality?.trim()
                 ? `Personality record (COMPLETE, verbatim):\n${e.personality.trim()}`
@@ -778,19 +843,49 @@ export const buildOocEntityRecords = (entities: KnownEntity[]): string => {
             e.personality?.trim() ? describeSheetSections(e.personality) : '',
             e.impression?.trim() ? `Situational impression: ${e.impression.trim()}` : '',
             e.leverage?.trim() ? `Leverage: ${e.leverage.trim()}` : '',
-            e.ledger?.length ? `Ledger: ${e.ledger.join(' | ')}` : '',
-            // v1.59: the living record, in full, for record questions.
-            e.register ? `Register (what has happened in this game):\n${registerBrief(e.register)}` : '',
+            history,
             `Relationship to player: ${e.relationship_level}`,
         ].filter(Boolean).join('\n');
+    };
 
-        if (total + parts.length > OOC_RECORD_MAX_CHARS) break;
+    const blocks: string[] = [];
+    let total = 0;
+    for (const e of ordered.slice(0, OOC_RECORD_MAX_ENTITIES)) {
+        const room = OOC_RECORD_MAX_CHARS - total;
+        let parts = render(e, null);
+        if (parts.length <= room) {
+            result.full.push(e.name);
+        } else {
+            const fixed = render(e, 0).length;
+            parts = render(e, Math.max(0, room - fixed));
+            // The first record is always shown: a lookup that returns nothing
+            // for the one character asked about is the failure being fixed.
+            if (parts.length > room && blocks.length > 0) {
+                result.omitted.push(e.name);
+                continue;
+            }
+            result.shortened.push(e.name);
+        }
         blocks.push(parts);
         total += parts.length;
     }
+    result.omitted.push(...ordered.slice(OOC_RECORD_MAX_ENTITIES).map(e => e.name));
 
-    if (blocks.length === 0) return '';
+    if (blocks.length === 0) return result;
 
+    const omittedNote = result.omitted.length > 0
+        ? `\n\nNOT INCLUDED FOR SPACE (their records exist but are not shown here — do not say their records are empty; say they could not be shown this time): ${result.omitted.join(', ')}`
+        : '';
+
+    result.block = buildOocRecordsFrame(blocks.join('\n\n')) + omittedNote;
+    return result;
+};
+
+/** v1.38 signature, kept for callers and tests that only need the text. */
+export const buildOocEntityRecords = (entities: KnownEntity[], oocText = ''): string =>
+    buildOocEntityRecordsDetailed(entities, oocText).block;
+
+const buildOocRecordsFrame = (records: string): string => {
     return `[NPC RECORDS — RETRIEVED FROM WORLD STATE, COMPLETE AND UNABRIDGED]
 These are the stored records for the characters the player named. For any
 question about what these characters are, want, or are into, THIS BLOCK IS THE
@@ -803,7 +898,7 @@ field is a real and useful answer. Never present invented text as a quotation,
 and never introduce something you composed with "listed as follows", "verbatim",
 or "the record states".
 
-${blocks.join('\n\n')}`;
+${records}`;
 };
 
 /**

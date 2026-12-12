@@ -246,6 +246,22 @@ const REDUCING_MAXIM_RE =
     /\b(?:is|are|was|were)\s+(?:just|only|merely|simply|nothing\s+but|no\s+more\s+than|another\s+name\s+for|the\s+name|the\s+price\s+of|the\s+only\s+thing)\b/i;
 
 /**
+ * v1.63: "There's a difference between X and Y", "X is one thing, Y is
+ * another", "the difference between X and Y is…" — a distinction delivered as
+ * wisdom.
+ */
+const CONTRAST_MAXIM_RE =
+    /\b(?:there(?:'s|\s+is)\s+a\s+difference\s+between|the\s+difference\s+between\s+.{1,40}\s+is\b|is\s+one\s+thing[,;]\s*.{1,60}\s+(?:is|are)\s+another)\b/i;
+
+/**
+ * v1.63: "A house that keeps itself still wants a hand in it." — an indefinite
+ * generic subject with a relative clause, then a timeless predicate. Requires
+ * the relative clause, so "A man came by this morning" is never caught.
+ */
+const GENERIC_SUBJECT_MAXIM_RE =
+    /^\W*(?:A|An|Any|Every|No)\s+\w+\s+(?:that|who|which)\s+.{2,60}?\s+(?:still|always|never|only|will|won't|can't|cannot)\s+\w+/;
+
+/**
  * A bare abstract subject in a copular equation: "Maintenance is the price
  * of…", "Caution is just another name for…", "Ceremony is for those who…".
  *
@@ -285,6 +301,12 @@ export const isMaxim = (sentence: string, names: string[] = []): boolean => {
     if (firstWord && names.some(n => n.toLowerCase().split(/\s+/).includes(firstWord))) return false;
 
     if (REDUCING_MAXIM_RE.test(s)) return true;
+    // v1.63: the contrast aphorism and the generic-subject proverb. Tova's
+    // stored sample was "A house that keeps itself still wants a hand in it.
+    // There's a difference between swept and lived in." — neither sentence
+    // matched the copular patterns below, so it was injected every turn.
+    if (CONTRAST_MAXIM_RE.test(s)) return true;
+    if (GENERIC_SUBJECT_MAXIM_RE.test(s)) return true;
     if (BARE_SUBJECT_MAXIM_RE.test(s) && !/^\W*(?:The|A|An|This|That|These|Those|It|There|But|And)\b/.test(s)) return true;
     if (/^\W*(?:A|An)\s+\w+.{0,60}\s+is\s+(?:only|just|always|never)\s/i.test(s)) return true;
     return false;
