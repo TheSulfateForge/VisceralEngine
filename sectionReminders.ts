@@ -144,10 +144,9 @@ Before submitting, sweep the narrative text for these substitution opportunities
    the specific bodily event — stated, not compared.)`,
 
     INTIMATE: `[SYSTEM REMINDER: INTIMATE SCENE PROTOCOL — RENDER THE BODY]
-Anchors (v1.46): Laura Antoniou (*The Marketplace*) for formal hierarchy,
-protocol, and how power exchange works; Patrick Califia (*Macho Sluts*)
-for direct, explicit kink with no softening; Dennis Cooper (*Frisk*) for
-flat affect while transgression is on the page. Render with the same
+Register (v1.65): formal hierarchy, protocol, and how power exchange
+works; direct, explicit kink with no softening; a narrative voice that
+neither softens nor comments while transgression is on the page. Render with the same
 detail you would give a meal or a wound. Do not bring in modern
 consent-negotiation language (safewords, check-ins, scene negotiation)
 unless the setting has it.
@@ -171,10 +170,9 @@ unless the setting has it.
    changed; show the change in the next paragraph and in conditions.`,
 
     COMBAT: `[SYSTEM REMINDER: COMBAT REALISM — RENDER THE BODY UNDER LOAD]
-Anchors (v1.46): Glen Cook (*The Black Company*) for the soldier's
-cynicism, exhaustion, and how a unit actually works; Bernard Cornwell for
-clear geography, formations, confusion, and aftermath. Take Cook's voice,
-not his habit of skipping past the violence: render it, don't elide it.
+Register (v1.65): the soldier's cynicism, exhaustion, and how a unit
+actually works; clear geography, formations, confusion, and aftermath.
+Do not skip past the violence: render it, don't elide it.
 Weight, friction, fluid, fear, and the sounds a wounded body makes.
 
 1. OODA LOOP: Enemies Observe, Orient, Decide, Act. They adapt mid-fight
@@ -999,16 +997,14 @@ quietly, the correct rendering of that scene is two people talking quietly.
 For the body under load that IS present, render it concretely,
 anatomically, autonomically, in the present moment.
 
-LITERARY ANCHORS for this register (v1.46 — tone, not content to copy):
-- Jack Ketchum (*The Girl Next Door*, *Off Season*) for plain, unflinching
-  physical consequence.
-- Ryu Murakami (*In the Miso Soup*, *Audition*) for an ordinary surface
-  that suddenly turns violent or sexual, in plain prose.
-- Bret Easton Ellis (*American Psycho*) for TONE ONLY: the same flat,
-  even voice for an ordinary moment and a horrific one. No brand
-  catalogs, inventories, or Bateman tropes.
-- Dennis Cooper (*Frisk*) for flat affect while transgression is on the
-  page.
+TONE for this register (v1.65 — described, no authors named):
+- Plain, unflinching physical consequence.
+- An ordinary surface that suddenly turns violent or sexual, in plain
+  prose.
+- The same even voice for an ordinary moment and a horrific one. No
+  brand catalogs or inventories.
+- A narrative voice that neither softens nor comments while
+  transgression is on the page.
 
 OPERATIONAL RULES:
 

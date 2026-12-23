@@ -95,9 +95,11 @@ describe('v1.46 prompt text', () => {
         }
     });
 
-    it('carries the always-on anchors and the dialogue rule in §10', () => {
-        for (const name of ['Richard Stark', 'Bernard Cornwell', 'Donald Ray Pollock', 'Elmore Leonard', 'Eddie Coyle']) {
-            expect(SYSTEM_INSTRUCTIONS).toContain(name);
+    it('carries the dialogue rule in §10 and no author anchors', () => {
+        // v1.64: Leonard and Higgins (Eddie Coyle) removed.
+        // v1.65: Stark, Cornwell and Pollock removed — narration is described, not named.
+        for (const name of ['Richard Stark', 'Bernard Cornwell', 'Donald Ray Pollock']) {
+            expect(SYSTEM_INSTRUCTIONS).not.toContain(name);
         }
         expect(SYSTEM_INSTRUCTIONS).toContain('**Dialogue.**');
     });
