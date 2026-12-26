@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { WorldSeed, WorldSeedId } from '../../types';
 import { useGeminiService } from '../../hooks/useGeminiService';
 import { useToast } from '../providers/ToastProvider';
-import { WorldService } from '../../services/worldService';
+import { WorldService, type ExtractionReport } from '../../services/worldService';
 
 interface WorldForgeProps {
   show: boolean;
@@ -19,7 +19,28 @@ export const WorldForge: React.FC<WorldForgeProps> = ({ show, onClose, onSave, e
   const [worldDescription, setWorldDescription] = useState(existingSeed?.description || '');
   const [additionalNotes, setAdditionalNotes] = useState('');
   const [isDecomposing, setIsDecomposing] = useState(false);
-  const [decomposed, setDecomposed] = useState(existingSeed || null);
+  const [decomposed, setDecomposed] = useState<WorldSeed | null>(null);
+  const [report, setReport] = useState<ExtractionReport | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [lastError, setLastError] = useState<string | null>(null);
+
+  const resetTo = (seed: WorldSeed | undefined) => {
+    setWorldName(seed?.name || '');
+    setWorldDescription(seed?.description || '');
+    setAdditionalNotes('');
+    setDecomposed(null);
+    setReport(null);
+    setLastError(null);
+  };
+
+  // v1.66: this component stays mounted while hidden, so its state must follow
+  // the seed being expanded. Without this, Expand opened a blank form, and
+  // saving from it wiped the seed's name and description.
+  useEffect(() => {
+    resetTo(existingSeed);
+  }, [existingSeed?.id]);
+
+  const isExpanding = !!existingSeed && !!additionalNotes.trim();
 
   const handleDecompose = async () => {
     if (!worldDescription.trim()) {
@@ -28,6 +49,9 @@ export const WorldForge: React.FC<WorldForgeProps> = ({ show, onClose, onSave, e
     }
 
     setIsDecomposing(true);
+    setLastError(null);
+    setReport(null);
+    setProgress(null);
     try {
       const geminiService = await getService();
       if (!geminiService) {
@@ -37,7 +61,8 @@ export const WorldForge: React.FC<WorldForgeProps> = ({ show, onClose, onSave, e
       }
 
       const service = new WorldService(geminiService);
-      const result = existingSeed && additionalNotes.trim()
+      const onProgress = (done: number, total: number) => setProgress({ done, total });
+      const result = existingSeed && isExpanding
         ? await service.expandWorld(
             {
               locations: existingSeed.locations,
@@ -45,10 +70,12 @@ export const WorldForge: React.FC<WorldForgeProps> = ({ show, onClose, onSave, e
               lore: existingSeed.lore,
               npcs: existingSeed.npcs,
               rules: existingSeed.rules,
+              tags: existingSeed.tags,
             },
-            additionalNotes
+            additionalNotes,
+            { onProgress }
           )
-        : await service.decomposeWorld(worldDescription);
+        : await service.decomposeWorld(worldDescription, { onProgress });
 
       const seed: WorldSeed = {
         id: existingSeed?.id || '' as WorldSeedId,
@@ -65,12 +92,23 @@ export const WorldForge: React.FC<WorldForgeProps> = ({ show, onClose, onSave, e
       };
 
       setDecomposed(seed);
-      showToast('World decomposed successfully!', 'success');
+      setReport(result.report);
+      const { missing, warnings } = result.report;
+      if (missing.length > 0) {
+        showToast(`Finished, but ${missing.length} ${missing.length === 1 ? 'entry is' : 'entries are'} missing. See the list before saving.`, 'error');
+      } else if (warnings.length > 0) {
+        showToast('Finished with warnings. See the list before saving.', 'info');
+      } else {
+        showToast(isExpanding ? 'World expanded successfully!' : 'World decomposed successfully!', 'success');
+      }
     } catch (e) {
       console.error('[WorldForge] Decomposition failed:', e);
-      showToast('Failed to decompose world. Try a more detailed description.', 'error');
+      const message = e instanceof Error ? e.message : String(e);
+      setLastError(message);
+      showToast(`World ${isExpanding ? 'expansion' : 'decomposition'} failed: ${message}`, 'error');
     } finally {
       setIsDecomposing(false);
+      setProgress(null);
     }
   };
 
@@ -91,6 +129,7 @@ export const WorldForge: React.FC<WorldForgeProps> = ({ show, onClose, onSave, e
         rules: decomposed.rules,
         tags: decomposed.tags,
       });
+      resetTo(undefined);
       onClose();
     } catch (e) {
       console.error('[WorldForge] Save failed:', e);
@@ -172,7 +211,9 @@ export const WorldForge: React.FC<WorldForgeProps> = ({ show, onClose, onSave, e
                     : 'bg-red-900/20 border border-red-800 text-red-400 hover:bg-red-900 hover:text-white'
                 }`}
               >
-                {isDecomposing ? 'Decomposing World...' : 'Decompose World'}
+                {isDecomposing
+                  ? `${isExpanding ? 'Expanding' : 'Decomposing'} World...${progress ? ` ${progress.done}/${progress.total}` : ''}`
+                  : isExpanding ? 'Expand World' : existingSeed ? 'Re-decompose World' : 'Decompose World'}
               </button>
               <button
                 onClick={onClose}
@@ -181,6 +222,9 @@ export const WorldForge: React.FC<WorldForgeProps> = ({ show, onClose, onSave, e
                 Cancel
               </button>
             </div>
+            {lastError && (
+              <p className="text-red-400 text-xs text-center break-words">Last attempt failed: {lastError}</p>
+            )}
           </div>
         )}
 
@@ -216,6 +260,26 @@ export const WorldForge: React.FC<WorldForgeProps> = ({ show, onClose, onSave, e
                 </div>
               </div>
             </div>
+
+            {/* v1.66: what the extraction could not deliver */}
+            {report && (report.missing.length > 0 || report.warnings.length > 0) && (
+              <div className="border border-amber-700/60 bg-amber-900/10 p-4 space-y-3 text-xs text-amber-200">
+                {report.missing.length > 0 && (
+                  <div>
+                    <h4 className="font-bold mb-2">Missing entries ({report.missing.length})</h4>
+                    <ul className="space-y-1 max-h-48 overflow-y-auto">
+                      {report.missing.map((m, i) => (
+                        <li key={i}>{m.name} ({m.kind === 'npc' ? 'NPC' : m.kind}): {m.reason}</li>
+                      ))}
+                    </ul>
+                    <p className="mt-2 text-gray-400">
+                      To add them, save this seed, select it, choose Expand, and paste those sections into Additional Notes.
+                    </p>
+                  </div>
+                )}
+                {report.warnings.map((w, i) => <p key={i}>{w}</p>)}
+              </div>
+            )}
 
             {/* Quick Preview of Content */}
             <div className="space-y-4 text-xs text-gray-400">
