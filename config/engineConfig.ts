@@ -387,7 +387,10 @@ export const MODEL_CONTEXT_PROFILES: Record<string, ModelContextProfile> = {
     maxHistory: 50,
     summarizationInterval: 20,
     memoryLimit: 40,
-    recentFullMessages: 20,
+    // v1.67: 20 → 50 — the whole window at full length. Older messages were
+    // cut to 500 characters, which removed the terms an NPC had stated from
+    // the prompt exactly when the player quoted them back.
+    recentFullMessages: 50,
     compressedMessageLength: 500,
     ragLookback: 5,
   },

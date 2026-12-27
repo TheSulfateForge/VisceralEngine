@@ -19,6 +19,9 @@ import type {
 } from '../../types';
 import { generateUUID } from '../../idUtils';
 import { identifyingNames } from './npcMemory';
+import { applyAccountDiff, ACCOUNT_TURN_LIMIT, type AccountDiff } from './npcAccount';
+import { actsInNarrative } from './entityLifecycle';
+import { isPendingRecord } from './npcRecords';
 
 export const REGISTER_CAPS = {
     knowledge: 60,
@@ -85,6 +88,12 @@ export interface RegisterDiff {
         kinks_shown?: string[];
     };
     development?: { text: string; turns?: number[] };
+    /** v1.67: what the NPC said and did this turn, and earlier claims they took back. */
+    account?: AccountDiff;
+    /** v1.67: `withdrawn` refs as the pass wrote them ("A3"), before they are resolved to ids. */
+    withdrawnRefs?: Array<{ ref: number; now?: string }>;
+    /** v1.67: only for an NPC the engine registered itself (npcRecords). */
+    profile?: { role: string; looks?: string; manner?: string };
 }
 
 const SOURCES: RegisterSource[] = ['witnessed', 'told', 'rumor', 'record'];
@@ -203,6 +212,22 @@ export const parseRegisterDiffs = (raw: unknown): RegisterDiff[] => {
                 ...(routedWants.length ? { wants: [...(d.intimacy?.wants ?? []), ...routedWants].slice(0, REGISTER_TURN_LIMITS.wants) } : {}),
             };
         }
+        // v1.67
+        const said = arr(u.account).filter(isObj)
+            .map(x => ({ kind: x.kind === 'did' ? 'did' as const : 'said' as const, text: clip(x.text, 260), to: clip(x.to, 60) || undefined }))
+            .filter(x => x.text).slice(0, ACCOUNT_TURN_LIMIT);
+        if (said.length) d.account = { entries: said };
+        const refs = arr(u.withdrawn).filter(isObj)
+            .map(x => ({ ref: parseInt(String(x.ref ?? '').replace(/\D+/g, ''), 10), now: clip(x.now, 200) || undefined }))
+            .filter(x => Number.isFinite(x.ref));
+        if (refs.length) d.withdrawnRefs = refs;
+        if (isObj(u.profile) && clip(u.profile.role, 120)) {
+            d.profile = {
+                role: clip(u.profile.role, 120),
+                looks: clip(u.profile.looks, 400) || undefined,
+                manner: clip(u.profile.manner, 400) || undefined,
+            };
+        }
         if (Object.keys(d).length > 1) out.push(d);
     }
     return out;
@@ -295,6 +320,12 @@ export const applyRegisterDiff = (reg: NpcRegister, d: RegisterDiff, turn: numbe
         changes.push(`developed: ${d.development.text.slice(0, 50)}`);
     }
 
+    if (d.account) {
+        const { account, changes: accountChanges } = applyAccountDiff(r.account, d.account, turn);
+        r.account = account;
+        changes.push(...accountChanges);
+    }
+
     // caps — knowledge drops the oldest 'record' entries first
     while (r.knowledge.length > REGISTER_CAPS.knowledge) {
         const rec = r.knowledge.findIndex(x => x.source === 'record');
@@ -378,7 +409,8 @@ export const openRegisters = (
         const names = identifyingNames(e.name);
         if (names.length === 0) return e;
         const named = names.some(n => new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(text));
-        const inScene = e.status === 'present' && named;
+        // v1.67: or acted in the prose and then left the room this same turn.
+        const inScene = named && (e.status === 'present' || actsInNarrative(narrative, e.name));
         const pastScene = migrateOlderSave && (e.ledger?.length ?? 0) > 0;
         if (!inScene && !pastScene) return e;
         opened.push(e.name);
@@ -446,5 +478,34 @@ export const registerBrief = (reg: NpcRegister): string => {
     if (reg.intimacy.wants.length) parts.push(`stated terms: ${reg.intimacy.wants.map(w => `${w.kind}: ${w.text}`).join(' | ')}`);
     if (reg.intimacy.kinksShown.length) parts.push(`kinks shown: ${reg.intimacy.kinksShown.map(k => k.text).join(', ')}`);
     if (reg.developments.length) parts.push(`developments: ${reg.developments.map(d => d.text).join(' | ')}`);
+    const account = numberedAccount(reg);
+    if (account.length) parts.push(`own account so far:\n${account.map(({ ref, entry }) => `  A${ref} (t${entry.turn}, ${entry.kind}) ${entry.text}${entry.withdrawnTurn !== undefined ? ' [taken back]' : ''}`).join('\n')}`);
     return parts.join('\n') || '(empty)';
+};
+
+/** v1.67: the account lines shown to the pass, numbered so it can point at one. */
+export const numberedAccount = (reg: NpcRegister): Array<{ ref: number; entry: NonNullable<NpcRegister['account']>[number] }> =>
+    (reg.account ?? []).map((entry, i) => ({ ref: i + 1, entry })).slice(-40);
+
+/** Turn "A3" into the entry it pointed at when the pass read the register. */
+export const resolveWithdrawals = (diffs: RegisterDiff[], npcs: KnownEntity[]): RegisterDiff[] => diffs.map(({ withdrawnRefs, ...d }) => {
+    if (!withdrawnRefs?.length) return d;
+    const at = matchRegisterNpc(npcs, d.npc);
+    const lines = at >= 0 && npcs[at].register ? numberedAccount(npcs[at].register!) : [];
+    const withdrawn = withdrawnRefs.flatMap(({ ref, now }) => {
+        const hit = lines.find(l => l.ref === ref);
+        return hit ? [{ id: hit.entry.id, now }] : [];
+    });
+    return withdrawn.length ? { ...d, account: { ...d.account, withdrawn } } : d;
+});
+
+/** v1.67: fill in a record the engine opened itself. Never touches an authored one. */
+export const applyProfile = (e: KnownEntity, d: RegisterDiff): KnownEntity => {
+    if (!d.profile || !isPendingRecord(e)) return e;
+    return {
+        ...e,
+        role: d.profile.role,
+        ...(!e.appearance?.trim() && d.profile.looks ? { appearance: d.profile.looks } : {}),
+        ...(!e.personality?.trim() && d.profile.manner ? { personality: d.profile.manner } : {}),
+    };
 };

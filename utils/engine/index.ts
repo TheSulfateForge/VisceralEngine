@@ -11,3 +11,5 @@ export * from './sleepInference';
 export * from './looseNumber';
 export * from './npcMemory';
 export * from './npcRegister';
+export * from './npcAccount';
+export * from './npcRecords';

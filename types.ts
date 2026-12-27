@@ -356,6 +356,20 @@ export interface RegisterIntimacy {
 }
 /** Rare: a sustained change in how this NPC behaves, with the turns that show it. */
 export interface RegisterDevelopment { id: string; text: string; turns: number[]; turn: number }
+/**
+ * v1.67: one thing this NPC claimed or did on the page. A claim they take back
+ * keeps its line and gains `withdrawnTurn` (and what they say instead).
+ */
+export interface RegisterAccountEntry {
+    id: string;
+    kind: 'said' | 'did';
+    text: string;
+    /** Who they said it to. */
+    to?: string;
+    turn: number;
+    withdrawnTurn?: number;
+    now?: string;
+}
 export interface NpcRegister {
     createdTurn: number;
     updatedTurn: number;
@@ -365,6 +379,8 @@ export interface NpcRegister {
     feelings: RegisterFeeling[];
     intimacy: RegisterIntimacy;
     developments: RegisterDevelopment[];
+    /** v1.67: what the NPC themselves said and did. Absent on older saves. */
+    account?: RegisterAccountEntry[];
 }
 
 export interface KnownEntity {

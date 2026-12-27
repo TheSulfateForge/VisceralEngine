@@ -14,6 +14,8 @@ import {
 import { checkNameCollision, registerEntityName } from '../../nameResolver';
 import { detectPlayerFraming } from '../../engine/playerFraming';
 import { mergeLedger } from '../../engine/npcMemory';
+import { ensureNpcRecords } from '../../engine/npcRecords';
+import { detectStoryChallenge } from '../../engine/npcAccount';
 import { voiceSampleRejection, isFigurativeVoiceSample } from '../../engine/npcRhetoric';
 import { hasAuthoredVoice, stripDeliveryFromImpression } from '../../engine/npcVoice'; // v1.63
 import { RELATIONSHIP_LEVELS, type RelationshipLevel } from '../../../types';
@@ -442,6 +444,32 @@ export const entityLifecycleStep: PipelineStep = {
             }
         }
 
+        // v1.67: anyone named who acts in the scene gets a record, whether or
+        // not the model remembered to send one.
+        {
+            const { entities: withRecords, created } = ensureNpcRecords({
+                entities: updatedKnownEntities,
+                npcActions: r.world_tick?.npc_actions ?? [],
+                npcInteraction: r.npc_interaction,
+                narrative: r.narrative ?? '',
+                notPeople: [
+                    ...(ctx.previousWorld.factions ?? []).map(f => f.name),
+                    ...Object.values(ctx.previousWorld.locationGraph?.nodes ?? {}).map(n => n.displayName),
+                ],
+                playerName: ctx.previousCharacter?.name ?? '',
+                playerLocation: r.location_update?.location_name ?? ctx.previousWorld.location ?? '',
+                turn: ctx.currentTurn,
+            });
+            if (created.length > 0) {
+                updatedKnownEntities = withRecords;
+                ctx.debugLogs.push({
+                    timestamp: new Date().toISOString(),
+                    message: `[NPC RECORD — v1.67] Created for ${created.join(', ')} — acted in the scene without a record. The register pass fills in role, looks and manner.`,
+                    type: 'success',
+                });
+            }
+        }
+
         // v1.15: Register all current entity names
         for (const entity of updatedKnownEntities) {
             const updatedRegistry = registerEntityName(entity.name, ctx.usedNames);
@@ -642,7 +670,9 @@ export const entityLifecycleStep: PipelineStep = {
         // a person carries having been told they misjudged someone.
         // -------------------------------------------------------------------
         const framing = detectPlayerFraming(ctx.playerInput);
-        if (framing.corrected) {
+        // v1.67: "that doesn't mean I'm stupid" inside a list of contradictions
+        // is about the story, not about how the NPC reads the player.
+        if (framing.corrected && detectStoryChallenge(ctx.playerInput).length === 0) {
             // Attribute to whoever is actually on stage — present/nearby
             // entities the player could plausibly be answering.
             const inScene = updatedKnownEntities.filter(

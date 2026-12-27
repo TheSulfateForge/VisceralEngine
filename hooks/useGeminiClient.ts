@@ -24,7 +24,9 @@ import { SimulationEngine } from '../utils/simulationEngine';
 import { phaseAfterElapsed, parsePlayerTimeNote, resolvePlayerTimeNote, deriveWorldTime } from '../utils/engine/timeUtils';
 import { applySleepInference, applyRecentWakeGuard } from '../utils/engine/sleepInference';
 import { estimateActivityBySimilarity, type ActivityEstimate } from '../utils/engine/activityEstimate';
-import { applyRegisterDiff, matchRegisterNpc, syncRecordFacts } from '../utils/engine/npcRegister';
+import { applyRegisterDiff, applyProfile, matchRegisterNpc, syncRecordFacts } from '../utils/engine/npcRegister';
+import { buildAccountBlock, detectStoryChallenge } from '../utils/engine/npcAccount';
+import { actsInNarrative } from '../utils/engine/entityLifecycle';
 import { fileWitnessedFacts } from '../utils/engine/npcMemory';
 import { identifyingNames } from '../utils/engine/npcMemory';
 import { REGISTER_PASS_MAX_NPCS } from '../services/registerService';
@@ -937,6 +939,10 @@ export const useGeminiClient = () => {
         // What the player did with THIS turn: corrected an NPC's reading of
         // them, refused a physical advance, or stepped back from a push.
         const framing = detectPlayerFraming(text);
+        // v1.67: the player is checking what NPCs told them; and what those
+        // NPCs actually said and did, for the prompt's tail.
+        const storyChallenge = detectStoryChallenge(text);
+        const accountForPrompt = buildAccountBlock(preCallState.gameWorld.knownEntities, text);
 
         // Where the physical scene currently sits, so the gate can name the
         // rung to the model instead of gesturing at it.
@@ -1050,6 +1056,7 @@ export const useGeminiClient = () => {
                 : (modelFlaggedCorrection
                     ? ['(flagged by the engine on the previous turn — the player pushed back on how he was being read)']
                     : []),
+            storyChallengeMarkers: storyChallenge,        // v1.67
             // v1.37: the physical gate arms on the player saying NO, not on the
             // player failing to say yes. `reciprocated` is still detected — it
             // matters to the drift suppression below — it just no longer gates
@@ -1231,7 +1238,7 @@ export const useGeminiClient = () => {
          * is exactly the turn where it matters most.
          */
         const buildTrailer = (...extra: (string | null | undefined)[]): string | null => {
-            const parts = [...reminderParts, ...extra, povBlock, sceneFocusBlock, bodiesBlock, oocDirectivesBlock]
+            const parts = [...reminderParts, ...extra, accountForPrompt.block, povBlock, sceneFocusBlock, bodiesBlock, oocDirectivesBlock]
                 .filter((s): s is string => Boolean(s && s.trim()));
             return parts.length > 0 ? parts.join('\n\n---\n\n') : null;
         };
@@ -1256,6 +1263,14 @@ export const useGeminiClient = () => {
                 timestamp: new Date().toISOString(),
                 message: `[SYSTEM REFRESH] Injected: ${selection.shown.join(' + ')}`,
                 type: 'info'
+            });
+        }
+        if (accountForPrompt.total > 0 || storyChallenge.length > 0) {
+            requestLogs.push({
+                timestamp: new Date().toISOString(),
+                message: `[NPC ACCOUNTS — v1.67] ${accountForPrompt.shown} of ${accountForPrompt.total} lines shown (${accountForPrompt.block.length}c).`
+                    + (storyChallenge.length > 0 ? ` Player is challenging a story: ${storyChallenge.slice(0, 3).map(m => `"${m}"`).join(', ')}.` : ''),
+                type: 'info',
             });
         }
         // v1.43: where the prompt-build time went. Logged here, next to
@@ -2232,7 +2247,9 @@ turn is anything their Actual Core describes, you are writing the mask.`;
         // resample, kept only if the echo is gone or shorter. Skipped when the
         // repetition guard already re-rolled this turn.
         // ------------------------------------------------------------------
-        if (!repetition.repeated && !recordChecked) {
+        // v1.67: nor on a story challenge, where repeating an earlier answer
+        // word for word is what an honest (or stubborn) NPC should do.
+        if (!repetition.repeated && !recordChecked && storyChallenge.length === 0) {
             const echoPriors = preCallState.gameHistory.history
                 .filter(m => m.role === Role.MODEL && isNarrativeMessage(m))
                 .slice(-ECHO_LOOKBACK)
@@ -2596,8 +2613,12 @@ turn is anything their Actual Core describes, you are writing the mask.`;
             const namedIn = (e: { name: string }, t: string) => identifyingNames(e.name)
                 .some(n => new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(t));
             const passNpcs = (worldUpdate.knownEntities ?? [])
-                .filter(e => e.register && e.status === 'present' && namedIn(e, exchange))
-                .sort((a, b) => Number(namedIn(b, text)) - Number(namedIn(a, text)))
+                // v1.67: also whoever acted and left the room this same turn;
+                // people who acted come before people merely mentioned.
+                .map(e => ({ e, acted: actsInNarrative(response.narrative ?? '', e.name) }))
+                .filter(({ e, acted }) => e.register && (acted || (e.status === 'present' && namedIn(e, exchange))))
+                .sort((a, b) => Number(b.acted) - Number(a.acted) || Number(namedIn(b.e, text)) - Number(namedIn(a.e, text)))
+                .map(({ e }) => e)
                 .slice(0, REGISTER_PASS_MAX_NPCS);
             if (passNpcs.length > 0) {
                 const pcName = finalCharacterUpdate.name ?? preCallState.character.name ?? 'the player character';
@@ -2628,8 +2649,10 @@ turn is anything their Actual Core describes, you are writing the mask.`;
                                 const idx = matchRegisterNpc(ents, d.npc);
                                 if (idx < 0 || !ents[idx].register) continue;
                                 const { register, changes } = applyRegisterDiff(ents[idx].register!, d, turnForPass);
+                                const filled = applyProfile(ents[idx], d);   // v1.67
+                                if (filled !== ents[idx]) changes.unshift(`recorded as ${filled.role}`);
                                 if (changes.length === 0) continue;
-                                ents[idx] = { ...ents[idx], register };
+                                ents[idx] = { ...filled, register };
                                 summary.push(`${ents[idx].name}: ${changes.join('; ')}`);
                             }
                             return { ...prev, knownEntities: ents };

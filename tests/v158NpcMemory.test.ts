@@ -108,6 +108,6 @@ describe('v1.58 — arriving somewhere while travelling', () => {
 describe('v1.58 — DeepSeek history window', () => {
     it('50 messages, newest 20 in full', () => {
         expect(CONTEXT_PROFILES['deepseek/deepseek-v4.1-flash'].maxHistory).toBe(50);
-        expect(CONTEXT_PROFILES['deepseek/deepseek-v4.1-flash'].recentFullMessages).toBe(20);
+        expect(CONTEXT_PROFILES['deepseek/deepseek-v4.1-flash'].recentFullMessages).toBe(50);
     });
 });

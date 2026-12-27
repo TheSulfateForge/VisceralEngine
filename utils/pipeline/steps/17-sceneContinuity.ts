@@ -1,3 +1,4 @@
+import { detectStoryChallenge } from '../../engine/npcAccount';
 import { shouldClearSceneFocus } from '../../engine/sceneFocus';
 import type { PipelineStep, TurnContext } from '../types';
 import {
@@ -117,7 +118,8 @@ export const sceneContinuityStep: PipelineStep = {
         // consolation prize: v1.29's documented failure mode is the NPC
         // conceding a correction and then re-asserting the same framing on the
         // following beat, which is exactly the turn this covers.
-        if (ctx.sanitisedResponse.player_correction === true) {
+        // v1.67: not on a turn where the player is challenging a story.
+        if (ctx.sanitisedResponse.player_correction === true && detectStoryChallenge(ctx.playerInput).length === 0) {
             ctx.worldUpdate.correctionFlaggedTurn = turn;
             ctx.debugLogs.push({
                 timestamp: new Date().toISOString(),

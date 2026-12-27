@@ -3,12 +3,13 @@
 import React, { useState } from 'react';
 import type { KnownEntity, NpcRegister } from '../../types';
 
-type Section = 'knowledge' | 'state' | 'promises' | 'feelings' | 'acts' | 'wants' | 'kinksShown' | 'developments';
+type Section = 'knowledge' | 'state' | 'promises' | 'feelings' | 'acts' | 'wants' | 'kinksShown' | 'developments' | 'account';
 
 interface Row { section: Section; index: number; label: string; text: string; editable: boolean }
 
 const rowsFor = (r: NpcRegister): Array<{ title: string; rows: Row[] }> => [
     { title: 'Current state', rows: r.state.map((s, index) => ({ section: 'state' as const, index, label: s.key.replace(/_/g, ' '), text: s.value, editable: true })) },
+    { title: 'Said and did', rows: (r.account ?? []).map((a, index) => ({ section: 'account' as const, index, label: `t${a.turn} ${a.kind}${a.withdrawnTurn !== undefined ? ` · taken back t${a.withdrawnTurn}` : ''}`, text: a.text, editable: true })) },
     { title: 'Knows', rows: r.knowledge.map((k, index) => ({ section: 'knowledge' as const, index, label: k.source === 'told' ? `told${k.from ? ` by ${k.from}` : ''}` : k.source, text: k.text, editable: true })) },
     { title: 'Promises', rows: r.promises.map((p, index) => ({ section: 'promises' as const, index, label: `${p.by === 'player' ? 'you → them' : 'them → you'} · ${p.status}`, text: p.text, editable: true })) },
     { title: 'Feelings', rows: r.feelings.map((f, index) => ({ section: 'feelings' as const, index, label: `toward ${f.toward}`, text: f.text, editable: true })) },
@@ -26,6 +27,7 @@ const withoutRow = (r: NpcRegister, section: Section, index: number): NpcRegiste
         case 'promises': return { ...r, promises: drop(r.promises) };
         case 'feelings': return { ...r, feelings: drop(r.feelings) };
         case 'developments': return { ...r, developments: drop(r.developments) };
+        case 'account': return { ...r, account: drop(r.account ?? []) };
         case 'wants': return { ...r, intimacy: { ...r.intimacy, wants: drop(r.intimacy.wants) } };
         case 'kinksShown': return { ...r, intimacy: { ...r.intimacy, kinksShown: drop(r.intimacy.kinksShown) } };
         case 'acts': {
@@ -43,6 +45,7 @@ const withText = (r: NpcRegister, section: Section, index: number, text: string)
         case 'promises': return { ...r, promises: set(r.promises, 'text') };
         case 'feelings': return { ...r, feelings: set(r.feelings, 'text') };
         case 'developments': return { ...r, developments: set(r.developments, 'text') };
+        case 'account': return { ...r, account: set(r.account ?? [], 'text') };
         case 'wants': return { ...r, intimacy: { ...r.intimacy, wants: set(r.intimacy.wants, 'text') } };
         default: return r;
     }

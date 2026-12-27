@@ -572,6 +572,39 @@ react like a person who has just been told they misjudged someone:
 mildly embarrassed, curious, recalibrating. Not vindicated.`,
 
     /**
+     * v1.67. The player caught a story that doesn't add up. This used to arm
+     * PLAYER_CORRECTION_PROTOCOL ("they are right, the NPC accepts it"), and
+     * four turns running every NPC confessed and supplied a new story.
+     */
+    STORY_CHALLENGED: `[SYSTEM REMINDER: THE PLAYER IS CHECKING A STORY — v1.67]
+The player is comparing what they have been told. What they witnessed and what
+they quote is accurate. Check [ALREADY SAID AND DONE] and the earlier messages
+before anyone answers.
+
+Each NPC who is challenged does ONE of these, chosen by who they are and what
+they stand to lose:
+1. HOLDS TO A LIE. Repeats it with the same details, deflects, gets angry or
+   refuses to discuss it. Adds no new supporting events.
+2. ADMITS A LIE. Says which statement was false and what is true. The true
+   version must fit every other line on record.
+3. ADMITS A MISTAKE OR A GUESS, and leaves it there.
+4. DOESN'T KNOW, and says so.
+
+FORBIDDEN THIS TURN:
+- Inventing an event, meeting, document, messenger, date, amount or person to
+  make the pieces fit.
+- Replacing a story that was already replaced once. After one correction, the
+  NPC stands by it or says they don't know.
+- Everyone confessing in turn. People who weren't challenged don't volunteer.
+- "You're right, I was careless" followed by a fresh explanation. Praising the
+  player for noticing.
+
+A question may go unanswered. If the record doesn't explain something, nobody
+in the room explains it, and the gap stays open for the player to pursue.
+In thought_process, name each statement being challenged, its turn, and which
+of the four each NPC takes.`,
+
+    /**
      * v1.35. The NPC is arguing in a figure instead of answering.
      *
      * PROPORTIONALITY guards a different axis — it bans INFLATING the player's
@@ -1160,7 +1193,7 @@ export const SCENE_EXHAUSTED_TURNS = 12;
 export type ReminderKey =
     // v1.37: PHYSICAL_RECIPROCATION → PHYSICAL_ESCALATION (refusal-armed), and
     // NPC_INITIATIVE / NPC_POSITION are new.
-    | 'DREAM_PROTOCOL' | 'PLAYER_CORRECTION_PROTOCOL' | 'PHYSICAL_ESCALATION'
+    | 'DREAM_PROTOCOL' | 'STORY_CHALLENGED' | 'PLAYER_CORRECTION_PROTOCOL' | 'PHYSICAL_ESCALATION'
     | 'NPC_INITIATIVE' | 'NPC_POSITION' | 'SCENE_EXHAUSTED'
     | 'CONDITION_AUDIT' | 'LOGISTICS_CHECK' | 'LANGUAGES_FOREIGN' | 'HEALING_TIMELINE'
     | 'BARGAIN_CHECK' | 'ENTITY_DENSITY' | 'HOSTILE_NPC_PROTOCOL' | 'ALLY_STRAIN_PROTOCOL'
@@ -1195,6 +1228,8 @@ export interface ReminderContext {
     canonicalPersonalityNpcPresent: boolean;
     playerCorrected: boolean;
     correctionMarkers: string[];
+    /** v1.67: the player's words that challenge what NPCs told them. */
+    storyChallengeMarkers: string[];
     /**
      * v1.35 — rhetoric tics detected in the PREVIOUS model turn (motive
      * attribution, two-horn close, maxim close, figurative density). Armed at
@@ -1440,6 +1475,16 @@ export const selectSectionReminders = (ctx: ReminderContext): ReminderSelection 
     // -----------------------------------------------------------------------
     if (ctx.dreamSeedActive) {
         push('DREAM_PROTOCOL', REMINDERS.DREAM_PROTOCOL);
+        return { reminders, shown, debug };
+    }
+
+    // v1.67: outranks the correction rule — a challenge often contains a
+    // correction-shaped phrase, and "accept it" is the wrong answer to it.
+    if (ctx.storyChallengeMarkers.length > 0) {
+        push(
+            'STORY_CHALLENGED',
+            `${REMINDERS.STORY_CHALLENGED}\n\n[CHALLENGE] The player's words: ${ctx.storyChallengeMarkers.map(m => `"${m}"`).join(', ')}`,
+        );
         return { reminders, shown, debug };
     }
 
@@ -1704,6 +1749,7 @@ export const makeReminderContext = (partial: Partial<ReminderContext> = {}): Rem
     canonicalPersonalityNpcPresent: false,
     playerCorrected: false,
     correctionMarkers: [],
+    storyChallengeMarkers: [],
     rhetoricTics: [],
     rhetoricSamples: [],
     playerRefused: false,

@@ -18,7 +18,8 @@
 
 import { GoogleGenAI, Type } from "@google/genai";
 import type { KnownEntity } from "../types";
-import { registerBrief, parseRegisterDiffs, type RegisterDiff } from "../utils/engine/npcRegister";
+import { registerBrief, parseRegisterDiffs, resolveWithdrawals, type RegisterDiff } from "../utils/engine/npcRegister";
+import { isPendingRecord } from "../utils/engine/npcRecords";
 import { getSection, KINKS_LABEL } from "../utils/engine/sheetSections";
 
 const REGISTER_SCHEMA = {
@@ -84,8 +85,34 @@ const REGISTER_SCHEMA = {
                         properties: { text: { type: Type.STRING }, turns: { type: Type.ARRAY, items: { type: Type.INTEGER } } },
                         required: ["text"],
                     },
+                    account: {
+                        type: Type.ARRAY,
+                        items: {
+                            type: Type.OBJECT,
+                            properties: {
+                                kind: { type: Type.STRING, enum: ["said", "did"] },
+                                text: { type: Type.STRING },
+                                to: { type: Type.STRING, nullable: true },
+                            },
+                            required: ["kind", "text"],
+                        },
+                    },
+                    withdrawn: {
+                        type: Type.ARRAY,
+                        items: {
+                            type: Type.OBJECT,
+                            properties: { ref: { type: Type.STRING }, now: { type: Type.STRING, nullable: true } },
+                            required: ["ref"],
+                        },
+                    },
+                    profile: {
+                        type: Type.OBJECT,
+                        nullable: true,
+                        properties: { role: { type: Type.STRING }, looks: { type: Type.STRING }, manner: { type: Type.STRING } },
+                        required: ["role", "looks", "manner"],
+                    },
                 },
-                required: ["npc"],
+                required: ["npc", "account"],
             },
         },
     },
@@ -93,7 +120,7 @@ const REGISTER_SCHEMA = {
 };
 
 /** At most this many NPCs per pass — the ones most in the scene. */
-export const REGISTER_PASS_MAX_NPCS = 4;
+export const REGISTER_PASS_MAX_NPCS = 6;
 
 export interface RegisterPassInput {
     pcName: string;
@@ -108,7 +135,8 @@ const buildPrompt = (input: RegisterPassInput): string => {
         const kinks = getSection(e.personality, KINKS_LABEL).slice(0, 700);
         const ledger = (e.ledger ?? []).slice(-6).join(' | ');
         return [
-            `### ${e.name} (${e.role})`,
+            `### ${e.name}${isPendingRecord(e) ? ' — NEW, needs a profile' : ` (${e.role})`}`,
+            isPendingRecord(e) && e.witnessed?.length ? `ALREADY KNOWN ABOUT THEM: ${e.witnessed.slice(-8).join(' | ')}` : '',
             `CURRENT REGISTER:\n${e.register ? registerBrief(e.register) : '(empty)'}`,
             ledger ? `RECENT LEDGER: ${ledger}` : '',
             kinks ? `SHEET — THE KINKS (only for kinks_shown):\n${kinks}` : '',
@@ -132,8 +160,14 @@ RULES — record ONLY what happened on the page in THIS exchange, and only what 
    wants: ONLY about sex and intimacy — what the NPC SAID they want ("want"), refuse ("limit") or not yet ("not_yet"). These become rules. Nothing non-sexual goes here.
    kinks_shown: items from the NPC's SHEET — THE KINKS that actually appeared on the page this exchange (use the sheet's own words); never anything not on that list.
 6. development — RARE. Only when this exchange completes a pattern already visible in the register/ledger across several scenes, or is one decisive event that changes how they will behave from now on. One sentence; list the turns that show it. Almost every turn has none.
-7. Leave a field out when nothing qualifies. An NPC with nothing new gets no entry. A quiet conversational turn usually produces nothing at all.
-8. Use the NPC's exact name as given in the ### heading.
+7. account — what the NPC THEMSELVES said and did in the NARRATION this exchange. This is their testimony: later the story is held to it, so accuracy matters more than brevity. Record it whether it is true or a lie; do not judge which.
+   "said": every factual claim they made, one per entry — about what happened, when, who was involved, prices and terms, who knows what, what a rule is, who they are related to, where something is. Keep their own wording as far as possible and ALWAYS keep names, amounts, dates and times exactly ("Twenty solari is your half up front; the other half comes from the client at the end of the night."). "to" = who they said it to.
+   "did": things they did that could matter later — gave, took, moved, hid, wrote, showed, sent, promised by action ("Handed Linden the sealed purse on the Registry step.").
+   Skip small talk, opinions, gestures and tone. Skip anything already in "own account so far". Never record what the PLAYER claims the NPC said. Max 8. The NPC's own claims go HERE, never in knowledge.
+8. withdrawn — ONLY when the NPC admits this exchange that a line in "own account so far" was false, wrong or a guess. "ref" = its number ("A3"); "now" = what they say instead, in one sentence, or null if they gave no replacement. A line that merely conflicts with something new is NOT withdrawn unless they admit it.
+9. profile — REQUIRED for an NPC marked NEW, and only for them. role: job and ties, a few words ("cook at the Silken Knot; Fenn's mother"). looks: race, age, build, hair, clothing, as shown. manner: one or two sentences on how they treat people, what they care about or enjoy, and how they talk, as shown on the page; describe a person with feelings, not a job function. Use only what is on the page or under ALREADY KNOWN ABOUT THEM.
+10. Leave a field out when nothing qualifies. An NPC with nothing new at all gets no entry.
+11. Use the NPC's exact name as given in the ### heading.
 
 THIS IS TURN ${input.turn}.
 
@@ -166,7 +200,7 @@ export class RegisterService {
                     responseSchema: REGISTER_SCHEMA,
                 },
             });
-            return parseRegisterDiffs(JSON.parse(response.text || "{}"));
+            return resolveWithdrawals(parseRegisterDiffs(JSON.parse(response.text || "{}")), input.npcs);
         } catch (e) {
             console.warn("[NPC REGISTER] pass failed:", e);
             return null;
